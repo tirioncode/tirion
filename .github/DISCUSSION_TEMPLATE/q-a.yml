@@ -1,0 +1,22 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the question: Tirion is in beta, and what you say here shapes it.
+
+        Discussions are public, so leave out code, credentials, and anything else private. For something that doesn't work as it should, open an [issue](https://github.com/tirioncode/tirion/issues/new/choose).
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you want to do, what you tried, and what happened.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tirion version and operating system
+      description: What `tirion --version` prints, and your system, when they matter to the question.
+      placeholder: 0.2.0.952 on macOS 15.2
+    validations:
+      required: false

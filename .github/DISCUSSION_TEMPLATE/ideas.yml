@@ -1,0 +1,21 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the idea: Tirion is in beta, and what you say here shapes it.
+
+        Discussions are public, so leave out code, credentials, and anything else private. Look for the idea first: a vote on one that is already here counts for more than a second copy.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do
+      description: The task or the problem behind the idea. One real example says the most.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What Tirion could do
+      description: What you would like it to do, and how you get by today.
+    validations:
+      required: true

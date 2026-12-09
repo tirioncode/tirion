@@ -1,0 +1,73 @@
+name: Report a bug
+description: Tirion CLI, Tirion Desktop, or the installer doesn't work as it should.
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report: Tirion is in beta, and what you say here shapes it.
+
+        Issues are public, so leave out code, credentials, and anything else private.
+
+        - For a problem inside a session, run `/report` there first and choose **Send to maintainers**: the report reaches them without becoming public, and you get a report ID to add below.
+        - For a security problem, report it in private, as the [security policy](https://github.com/tirioncode/tirion/security/policy) says, never in an issue.
+        - For a question or an idea, start a [discussion](https://github.com/tirioncode/tirion/discussions).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected. Paste the message Tirion showed, if it showed one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest way to see the problem again, if you know one.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: false
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happened
+      options:
+        - Tirion CLI
+        - Tirion Desktop
+        - Both apps
+        - Installing or updating
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tirion version
+      description: What `tirion --version` prints, or the version you tried to install.
+      placeholder: 0.2.0.952
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      description: Its name, its version, and its processor.
+      placeholder: macOS 15.2 on Apple silicon, Ubuntu 24.04 on x86_64, or Windows 11 on ARM64
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Provider and model
+      description: Fill this in when the problem is about a model's answers or a provider's connection.
+    validations:
+      required: false
+  - type: input
+    id: report-id
+    attributes:
+      label: Report ID
+      description: The report ID you got when you chose Send to maintainers in `/report`.
+    validations:
+      required: false

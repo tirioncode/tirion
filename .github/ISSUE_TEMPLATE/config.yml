@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/tirioncode/tirion/discussions/new?category=q-a
+    about: How to do something with Tirion, or why it did what it did.
+  - name: Suggest an idea
+    url: https://github.com/tirioncode/tirion/discussions/new?category=ideas
+    about: A feature or a change you would like. Others can vote for it.
+  - name: Report a security problem
+    url: https://github.com/tirioncode/tirion/security/policy
+    about: Report it in private, as the security policy says, never in an issue.
+  - name: Read the documentation
+    url: https://tirioncode.com
+    about: What Tirion does and how to use it.
