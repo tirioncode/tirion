@@ -1,0 +1,22 @@
+Tirion
+Copyright (C) 2026 SonarSource Sàrl. All rights reserved.
+
+Tirion is proprietary software of SonarSource Sàrl, made available free of
+charge as a Preview Offering. Your use of Tirion is governed by the
+SonarSource Trial, Complimentary, and Early Access Supplemental Terms,
+including the Supplemental Exhibit for Tirion
+(https://www.sonarsource.com/legal/trial-complimentary-and-early-access/),
+the SonarSource Primary Customer Agreement
+(https://www.sonarsource.com/legal/primary-agreement/) and the SonarSource
+AI Annex (https://www.sonarsource.com/legal/ai/). By downloading,
+installing, or using Tirion, you accept those terms. If you do not accept
+them, do not use Tirion.
+
+SonarSource processes personal data as described in the SonarSource Privacy
+Notice (https://www.sonarsource.com/company/privacy/). Where SonarSource
+acts as a processor on your behalf, the SonarSource Data Processing
+Addendum (https://www.sonarsource.com/legal/data-processing-addendum/)
+applies.
+
+Third-party components are licensed under their own terms, listed in
+LICENSE_THIRD_PARTY.txt, which is distributed with Tirion.
