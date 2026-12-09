@@ -10,5 +10,5 @@ contact_links:
     url: https://github.com/tirioncode/tirion/security/policy
     about: Report it in private, as the security policy says, never in an issue.
   - name: Read the documentation
-    url: https://tirioncode.com
+    url: https://tirioncode.com/docs/
     about: What Tirion does and how to use it.

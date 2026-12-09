@@ -70,7 +70,7 @@ curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh |
 
 ## Documentation
 
-The documentation is at [tirioncode.com](https://tirioncode.com). Both apps
+The documentation is at [tirioncode.com/docs](https://tirioncode.com/docs/). Both apps
 carry it too, so it matches the version you run and opens offline:
 
 - In a shell, `tirion help` lists the topics and `tirion help <topic>` opens
