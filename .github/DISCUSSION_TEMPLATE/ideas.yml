@@ -4,7 +4,7 @@ body:
       value: |
         Thank you for the idea: Tirion is in beta, and what you say here shapes it.
 
-        Discussions are public, so leave out code, credentials, and anything else private. Look for the idea first: a vote on one that is already here counts for more than a second copy.
+        Discussions are public, so leave out private code, credentials, and personal details. Report a security problem in private, as the [security policy](https://github.com/tirioncode/tirion/security/policy) says, never in a discussion. Look through the [ideas already here](https://github.com/tirioncode/tirion/discussions/categories/ideas) first: you can vote for one, or add your own case to it.
   - type: textarea
     id: need
     attributes:
@@ -16,6 +16,6 @@ body:
     id: idea
     attributes:
       label: What Tirion could do
-      description: What you would like it to do, and how you get by today.
+      description: What you would like it to do, and how you get by today, if you have that in mind.
     validations:
-      required: true
+      required: false

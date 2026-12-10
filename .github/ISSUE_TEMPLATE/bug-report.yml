@@ -1,5 +1,5 @@
 name: Report a bug
-description: Tirion CLI, Tirion Desktop, or the installer doesn't work as it should.
+description: Tirion, its installer, or its documentation doesn't work as it should.
 labels: ["bug", "needs triage"]
 body:
   - type: markdown
@@ -7,11 +7,7 @@ body:
       value: |
         Thank you for the report: Tirion is in beta, and what you say here shapes it.
 
-        Issues are public, so leave out code, credentials, and anything else private.
-
-        - For a problem inside a session, run `/report` there first and choose **Send to maintainers**: the report reaches them without becoming public, and you get a report ID to add below.
-        - For a security problem, report it in private, as the [security policy](https://github.com/tirioncode/tirion/security/policy) says, never in an issue.
-        - For a question or an idea, start a [discussion](https://github.com/tirioncode/tirion/discussions).
+        Issues are public, so leave out private code, credentials, and personal details. Report a security problem in private, as the [security policy](https://github.com/tirioncode/tirion/security/policy) says, never in an issue.
   - type: textarea
     id: what-happened
     attributes:
@@ -38,22 +34,24 @@ body:
         - Tirion CLI
         - Tirion Desktop
         - Both apps
-        - Installing or updating
+        - Installing, updating, or removing Tirion
+        - The documentation or the website
+        - I can't tell
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Tirion version
-      description: What `tirion --version` prints, or the version you tried to install.
+      description: What `tirion --version` prints. If Tirion didn't install, leave this empty, or say the version you asked for.
       placeholder: 0.2.0.952
     validations:
-      required: true
+      required: false
   - type: input
     id: system
     attributes:
       label: Operating system
-      description: Its name, its version, and its processor.
+      description: Your system and its version, and its processor if you know it.
       placeholder: macOS 15.2 on Apple silicon, Ubuntu 24.04 on x86_64, or Windows 11 on ARM64
     validations:
       required: true
@@ -61,13 +59,13 @@ body:
     id: model
     attributes:
       label: Provider and model
-      description: Fill this in when the problem is about a model's answers or a provider's connection.
+      description: Is the problem about a model's answers, or about connecting to one? Then say which service ran the model, and which model.
     validations:
       required: false
   - type: input
     id: report-id
     attributes:
       label: Report ID
-      description: The report ID you got when you chose Send to maintainers in `/report`.
+      description: "For a problem inside a session, you can also run `/report` there and, where it is offered, choose **Send to maintainers**: a report that was sent reaches them without becoming public, and Tirion then shows a report ID to add here."
     validations:
       required: false

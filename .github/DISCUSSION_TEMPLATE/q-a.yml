@@ -4,12 +4,12 @@ body:
       value: |
         Thank you for the question: Tirion is in beta, and what you say here shapes it.
 
-        Discussions are public, so leave out code, credentials, and anything else private. For something that doesn't work as it should, open an [issue](https://github.com/tirioncode/tirion/issues/new/choose).
+        Discussions are public, so leave out private code, credentials, and personal details. Report a security problem in private, as the [security policy](https://github.com/tirioncode/tirion/security/policy) says, never in a discussion. If you can't tell whether what you saw is a bug, ask here too.
   - type: textarea
     id: question
     attributes:
       label: Your question
-      description: What you want to do, what you tried, and what happened.
+      description: What would you like to know? If you tried something, say what you did and what happened.
     validations:
       required: true
   - type: input
