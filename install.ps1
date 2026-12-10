@@ -1240,25 +1240,67 @@ function Test-TirionDogfoodCurrentVersion {
     )
 }
 
+# Whether .NET takes a verbatim path, one that starts with \\?\, in this
+# process: $null until a path is first converted.
+$script:TirionDogfoodVerbatimPaths = $null
+
+# Whether .NET takes a verbatim path in this process, asked once by reading
+# the system drive through one. PowerShell 7 takes them, and so does Windows
+# PowerShell 5.1 in its own console. .NET Framework refuses every one, with
+# "Illegal characters in path", in a process that keeps its old path
+# handling, as PowerShell ISE and a program that runs the PowerShell engine
+# itself do, or that checks each file permission in full.
+function Test-TirionDogfoodVerbatimPaths {
+    if ($null -eq $script:TirionDogfoodVerbatimPaths) {
+        try {
+            [void][IO.File]::GetAttributes('\\?\' + [IO.Path]::GetPathRoot([Environment]::SystemDirectory))
+            $script:TirionDogfoodVerbatimPaths = $true
+        } catch {
+            $script:TirionDogfoodVerbatimPaths = $false
+        }
+    }
+    return $script:TirionDogfoodVerbatimPaths
+}
+
+# $Path as .NET's file calls take it, its dot segments resolved here, without
+# sending an already-long child through legacy GetFullPath. Where .NET takes
+# verbatim paths it is the verbatim spelling, \\?\C:\... or
+# \\?\UNC\server\share\..., which bypasses Win32 normalization: a path past
+# 260 characters, and a name that ends in a dot or a space, is reached as
+# written. Where .NET refuses them (Test-TirionDogfoodVerbatimPaths) it is the
+# full path itself, so the installer runs there too; Win32 reads that one by
+# its own rules, and a call on such a long path or such a name says what it
+# could not reach.
 function ConvertTo-TirionDogfoodNativePath {
     param([Parameter(Mandatory = $true)][string] $Path)
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $Path }
     $native = $Path.Replace('/', '\')
-    if ($native.StartsWith('\\?\', [StringComparison]::Ordinal)) { return $native }
+    $verbatim = Test-TirionDogfoodVerbatimPaths
+    if ($native.StartsWith('\\?\', [StringComparison]::Ordinal)) {
+        if ($verbatim) { return $native }
+        # A verbatim drive or share path has a full path that names the same
+        # file. Any other, such as a volume named by its GUID, has none and
+        # stays as given.
+        if ($native -match '\A\\\\\?\\UNC\\') {
+            $native = '\\' + $native.Substring(8)
+        } elseif ($native -match '\A\\\\\?\\[A-Za-z]:\\') {
+            $native = $native.Substring(4)
+        } else {
+            return $native
+        }
+    }
     if ($native -notmatch '\A[A-Za-z]:\\' -and -not $native.StartsWith('\\', [StringComparison]::Ordinal)) {
         $native = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($native)
     }
-    # Verbatim paths bypass Win32 normalization. Resolve dot segments without
-    # sending an already-long child through legacy GetFullPath.
     if ($native.StartsWith('\\', [StringComparison]::Ordinal)) {
         if ($native -notmatch '\A(\\\\[^\\]+\\[^\\]+)(?:\\|\z)') { throw "An absolute share path is required: $Path" }
         $root = $Matches[1] + '\'
         $remaining = $native.Substring($Matches[1].Length).TrimStart('\')
-        $prefix = '\\?\UNC\' + $root.Substring(2)
+        $prefix = if ($verbatim) { '\\?\UNC\' + $root.Substring(2) } else { $root }
     } else {
         $root = $native.Substring(0, 3)
         $remaining = $native.Substring(3)
-        $prefix = '\\?\' + $root
+        $prefix = if ($verbatim) { '\\?\' + $root } else { $root }
     }
     $parts = [Collections.Generic.List[string]]::new()
     foreach ($part in $remaining.Split('\')) {
