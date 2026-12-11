@@ -102,12 +102,24 @@ supported, so update to it to get a fix.
   [what the sandbox can enforce](https://tirioncode.com/reference/sandbox/confinement-model/)
   on each system. `tirion help permissions` in a shell, or
   `/help permissions` in a session, covers them for the version you run.
-- **What is sent to Sonar:** by default, usage telemetry and session traces,
-  which hold entire sessions: prompts, answers, commands, files and their
-  content, with the secrets Tirion recognizes in text masked. Turn both off
-  with `[telemetry] enabled = false` and `[traces] uploads_enabled = false` in
-  your User settings, or for one launch with `TIRION_DISABLE_TELEMETRY=1` and
-  `TIRION_DISABLE_TRACE_UPLOADS=1`. A feedback note or problem report is sent
-  only when you choose to send one, after Tirion shows you what goes.
+- **What is sent to Sonar:** two kinds of data, kept separate, each with its
+  own switch on the Privacy and security page in Config.
+  - **Usage data (telemetry), on by default:** a summary of how Tirion was
+    used (counts of sessions, tools, models, features and commands), sent
+    under a random install ID, so installs can be counted without naming
+    anyone. It never holds prompts, the model's answers, file contents, file
+    or repository names, shell commands or credentials. Turn it off with
+    `enabled = false` under `[telemetry]` in your User settings, or for one
+    launch with `TIRION_DISABLE_TELEMETRY=1`.
+  - **Session traces, off until you approve them:** entire sessions
+    (prompts, answers, commands, files and their content, and pictures),
+    with the secrets Tirion recognizes in text masked and pictures as they
+    are. The Tirion maintainers use traces to fix issues and train their own
+    models. Tirion asks during setup, and at each launch until you answer,
+    and sends none unless you choose **Send traces**. Turn them off again
+    with `uploads_enabled = false` under `[traces]` in your User settings,
+    or for one launch with `TIRION_DISABLE_TRACE_UPLOADS=1`.
+
+  A feedback note or problem report is sent only when you choose to send one.
   `tirion help telemetry` and `tirion help feedback` in a shell, or
   `/help telemetry` and `/help feedback` in a session, say what each carries.

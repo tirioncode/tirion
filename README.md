@@ -92,12 +92,34 @@ carries, which matches the version you run and opens offline:
 
 ## What Tirion sends to Sonar
 
-By default, Tirion sends Sonar usage telemetry and session traces. A trace
-holds an entire session: its prompts, answers, commands, files with their
-content, and pictures. The secrets Tirion recognizes in text are masked, and
-pictures go as they are. Turn both off with `[telemetry] enabled = false`
-and `[traces] uploads_enabled = false` in your User settings. A feedback
-note or a problem report goes only when you choose to send it.
+Tirion can send Sonar two kinds of data. They are separate, and each has its
+own switch on the Privacy and security page in Config.
+
+**Usage data (telemetry) is on by default.** It is a summary of how Tirion
+was used: counts of sessions, tools, models, features and commands, sent
+under a random install ID, so installs can be counted without naming anyone.
+It never holds your prompts, the model's answers, file contents, file or
+repository names, shell commands or credentials. To turn it off, save this
+in your User settings, `$TIRION_HOME/config/user-settings.toml`:
+
+```toml
+[telemetry]
+enabled = false
+```
+
+**Session traces are off until you approve them.** A trace holds an entire
+session: its prompts, answers, commands, files with their content, and
+pictures. The secrets Tirion recognizes in text are masked, and pictures go
+as they are. The Tirion maintainers use traces to fix issues and train their
+own models. Tirion asks during setup, and at each launch until you answer,
+and sends none unless you choose **Send traces**. To turn them off again:
+
+```toml
+[traces]
+uploads_enabled = false
+```
+
+A feedback note or a problem report goes only when you choose to send it.
 `tirion help telemetry` says what each one carries.
 
 ## Questions, ideas, and problems
