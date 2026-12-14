@@ -251,6 +251,9 @@ install_command_with() {
 # run again, and for the public releases, their issues if it fails again.
   RETRY_STEP="run this command again, and if it fails again, report it at $RELEASE_ISSUES_URL"
 REQUESTED_VERSION=""
+# The options this run was given, as a person wrote them, for a command that
+# does again what this run was asked (current_installer_command).
+GIVEN_OPTIONS=""
 # The build this run selects, which its failures name: the release its tag
 # names, then the version its checked manifest names.
 promoted_version=""
@@ -612,6 +615,10 @@ usage() {
 }
 
 parse_arguments() {
+  # Every option below is one this installer names or a version of digits
+  # and dots, and anything else ends the run here, so the words are safe to
+  # show in a command.
+  GIVEN_OPTIONS="$*"
   # The versions --version takes: a release by its four parts, or by its
   # three, which name one release alone.
     version_example="0.2.0"
@@ -2199,11 +2206,12 @@ tirion_answer_value() {
 # What of the service status TIRION_ANSWER holds makes `tirion service stop`
 # refuse that service, in the service's own names (/data/keeps_alive), on one
 # line: everything that keeps it running but a client that follows its
-# sessions and a terminal kept for one, which a stop someone asks for ends.
+# sessions, a terminal kept for one and a Slack bridge that can hear with
+# talking to Tirion from Slack on, which a stop someone asks for ends.
 # It is the stop's own rule, so a name this script does not know counts.
 tirion_answer_running_work() {
   printf '%s\n' "$TIRION_ANSWER" | json_flatten /dev/stdin '^/data/keeps_alive/[0-9]+$' 2> /dev/null \
-    | awk -F '\t' '$2 == "s" && $3 != "clients" && $3 != "kept_terminals" { printf "%s%s", gap, $3; gap = " " }'
+    | awk -F '\t' '$2 == "s" && $3 != "clients" && $3 != "kept_terminals" && $3 != "slack_chat" { printf "%s%s", gap, $3; gap = " " }'
 }
 
 # Refuses the uninstall while the processes $1 names run this installation's
@@ -5215,14 +5223,20 @@ require_unpacking_tools() {
 # The fingerprint of the primary key of SonarSource's release key, which
 # certifies each subkey a release is signed with. A signature this installer
 # checks with the block below must name it as the primary key of the key that
-# signed (signature_under_primary).
+# signed (signature_by_listed_subkey).
 RELEASE_KEY_PRIMARY="679F1EE92B19609DE816FDE81DB198F93525EC1A"
 
 # SonarSource's release key, the block the root installer carries, byte for
 # byte:
-# the primary key 679F1EE92B19609DE816FDE81DB198F93525EC1A and its one signing
-# subkey, F6584CC541E37D13894E7F88ECAFEC56B7CA31C7, which signs every release
-# file. The subkey expires on 2027-05-16.
+# that primary key and the signing subkeys release_key_subkeys lists. In the
+# repository that is the one subkey SonarSource signs releases with. The
+# public home's publication writes into
+# the installers it publishes the block of every subkey a release of the
+# public home was signed with, each certified by that primary key, so a
+# published installer checks its own release and the earlier ones whichever
+# subkey SonarSource signs with by then. The block holds no revocation: a
+# subkey that must not be trusted is left out of it, and of the lines
+# beside it, at a publication.
 release_key() {
   cat <<'RELEASE_KEY'
 -----BEGIN PGP PUBLIC KEY BLOCK-----
@@ -5318,6 +5332,19 @@ Y4y3jmrotb/6OjywsPnhZXYCgPFsZTW4uzeKeaHKug==
 RELEASE_KEY
 }
 
+# The signing subkeys of the block release_key gives, one a line: a subkey's
+# fingerprint, then the second its lifetime ends at as the primary key
+# certified it, counted from 1970, or 0 for a subkey that never expires. A
+# release's signature is good only by a subkey that has a line here, and by
+# these lines a release stays installable after its subkey's expiry date
+# (signature_by_listed_subkey). The publication writes them with the block;
+# in the repository the publisher's tests hold them to it.
+release_key_subkeys() {
+  cat <<'RELEASE_KEY_SUBKEYS'
+F6584CC541E37D13894E7F88ECAFEC56B7CA31C7 1810474409
+RELEASE_KEY_SUBKEYS
+}
+
 # The armored key in the file key_path as the binary keyring gpg and gpgv
 # read, on standard output: the Base64 lines after the armor's blank line, up
 # to its checksum line. A key file that is not armored is one already.
@@ -5378,91 +5405,263 @@ gpg_fetches_no_key() {
   done
 }
 
-# Whether each signature the status lines in the file $1 tell of was made by
-# a key of the primary key whose fingerprint is $2: the last field of each
-# VALIDSIG line, in the one form read here, of twelve fields. A line in
-# another form, and no such line, is no such signature.
-signature_under_primary() {
-  under_status="$1"
-  under_primary="$2"
-  awk -v primary="$under_primary" '
-    $1 == "[GNUPG:]" && $2 == "VALIDSIG" { told++; if (NF != 12 || $12 != primary) other++ }
-    END { exit (told > 0 && other == 0) ? 0 : 1 }
-  ' "$under_status"
+# Whether the status lines in the file $1 tell of one signature, good in
+# every other respect, by a subkey of the lines in the file $2, as
+# release_key_subkeys gives them, under the primary key whose fingerprint is
+# $3. The signer must have a line whatever the tool's verdict is: gpg, unlike
+# gpgv, can come by a key the block does not hold, where the system's
+# configuration lets it fetch or import a signer's key, and would call that
+# key's signature good.
+#
+# gpgv and gpg judge a key by today's date: past a subkey's expiry date they
+# report every signature it ever made as an expired key's (EXPKEYSIG), the
+# ones it made while it was valid among them. Such a signature is good where
+# the time it says it was made at comes before the time the signer's line
+# gives. That time is the signer's word: whoever holds a subkey's secret can
+# date a signature before the subkey's expiry. The block carries no
+# revocation, and of an expired subkey that was revoked too gpgv says only
+# that it expired. So a subkey that must not be trusted is left out of the
+# block and of the lines, and nothing here learns it from a download.
+#
+# The status ends 0 for such a signature. It ends 11 where a signature the
+# tool calls good is by a key without a line, or of another primary key,
+# with that key's fingerprint on standard output; and 12 where an expired
+# key's signature is not shown to be from before its expiry: one made after
+# it, one with an expiry of its own, which an expired key's verdict hides,
+# one by a subkey without a line or that never expires, and a time or a line
+# in another form than the one read here. Any other status is a verdict that
+# is not one signature by one key in the form read here, of twelve fields.
+#
+# awk gets the name of the lines' file through the environment, which it
+# takes as it is: in an assignment it reads a backslash as the start of an
+# escape, so a folder named with one would name another file.
+signature_by_listed_subkey() {
+  listed_status="$1"
+  listed_subkeys="$2"
+  listed_primary="$3"
+  LISTED_SUBKEYS="$listed_subkeys" awk -v primary="$listed_primary" '
+    BEGIN {
+      subkeys = ENVIRON["LISTED_SUBKEYS"]
+      while ((getline line < subkeys) > 0) {
+        if (split(line, word, " ") == 2) {
+          ends[word[1]] = word[2]
+        }
+      }
+    }
+    $1 != "[GNUPG:]" { next }
+    $2 == "GOODSIG" { good++; signer = $3 }
+    $2 == "EXPKEYSIG" { expired++; signer = $3 }
+    $2 == "VALIDSIG" { valid++; fields = NF; fingerprint = $3; made = $5; expires = $6; under = $12 }
+    $2 == "BADSIG" || $2 == "ERRSIG" || $2 == "EXPSIG" || $2 == "REVKEYSIG" { others++ }
+    END {
+      if (good + expired != 1 || valid != 1 || others != 0 || fields != 12) exit 10
+      if (length(fingerprint) != 40 || fingerprint !~ /^[0-9A-F]+$/) exit 10
+      if (signer != substr(fingerprint, 25) && signer != fingerprint) exit 10
+      listed = (under == primary && (fingerprint in ends))
+      if (good == 1) {
+        if (listed) exit 0
+        print fingerprint
+        exit 11
+      }
+      if (!listed) exit 12
+      ending = ends[fingerprint]
+      if (length(made) > 10 || made !~ /^[0-9]+$/ || expires != "0") exit 12
+      if (length(ending) > 10 || ending !~ /^[1-9][0-9]*$/) exit 12
+      if (made + 0 < ending + 0) exit 0
+      exit 12
+    }
+  ' "$listed_status"
+}
+
+# Whether the detached signature in the file $3 of the file $2 is a good one
+# by the key in the file $1, as gpgv checks it or, where gpgv is not
+# installed, gpg, either against that key alone, as the keyring file
+# release_keyring makes of it. Read that way the key is imported nowhere, so
+# the check needs no agent of GnuPG's: gpg asks its agent about every key it
+# imports, and fails the import where none can start, as on a system that has
+# gpg without gpg-agent. gpgv comes first because it reads the keyring it is
+# given and no configuration. gpg reads the system's: it is told to fetch no
+# key (gpg_fetches_no_key), and a gpg that cannot be told so is not run, which
+# leaves the signature one that could not be checked; and where the system
+# keeps its keys with GnuPG's key daemon (use-keyboxd) it leaves every
+# keyring file out and finds no key.
+#
+# The verdict is read from the status lines, as either tool ends with
+# success for an expired key's signature and for a revoked key's. For the key
+# this installer carries, $4 is the file of the lines release_key_subkeys
+# gives and $5 the fingerprint of its primary key: the signature must then be
+# one signature by a subkey that has a line, and an expired key's is good
+# where it was made before the expiry its line gives
+# (signature_by_listed_subkey). A key a person names has neither: any key of
+# its file signs, and an expired one signs nothing. A key that was revoked
+# makes no good signature, and neither does a signature that carries data or
+# an expiry of its own.
+#
+# Where the signature is not good, SIGNATURE_KIND says which of four it is,
+# and SIGNATURE_FAULT says it in words: `refused`, it does not hold, by the
+# statuses that refuse it; `other`, it is by a key the tool was not given or
+# that has no line, as when this installer is older than the subkey a
+# release is signed with; `unread`, it could not be checked because gpg did
+# not read the keyring; and `unchecked`, it could not be checked for any
+# other reason, as when the keyring cannot be made, the tool cannot run, or
+# the signature names an algorithm the tool does not know. SIGNATURE_SAID
+# holds what was said of it: the last line the tool said, or this
+# installer's own words where the tool's would mislead, as gpgv's are the
+# words of a good signature for a key that was revoked or has expired.
+# shellcheck disable=SC2034 # The calling installer says the fault's words.
+signature_good() {
+  signature_key="$1"
+  signature_signed="$2"
+  signature_file="$3"
+  signature_subkeys="${4:-}"
+  signature_primary="${5:-}"
+  SIGNATURE_KIND=unchecked
+  SIGNATURE_FAULT="could not be checked"
+  SIGNATURE_SAID=""
+  signature_home="$tmpdir/gnupg"
+  signature_keyring="$signature_home/release-key.gpg"
+  signature_said="$tmpdir/gpg-said"
+  signature_status="$tmpdir/gpg-status"
+  rm -rf "$signature_home"
+  : >"$signature_status"
+  signature_tool=""
+  signature_ran=0
+  if mkdir "$signature_home" 2>"$signature_said" && chmod 700 "$signature_home" 2>"$signature_said" \
+      && release_keyring "$signature_key" >"$signature_keyring" 2>"$signature_said"; then
+    if [ ! -s "$signature_keyring" ]; then
+      printf '%s\n' "no public key could be read from $signature_key" >"$signature_said"
+    elif have gpgv; then
+      signature_tool=gpgv
+      gpgv --homedir "$signature_home" --keyring "$signature_keyring" --status-fd 1 \
+          "$signature_file" "$signature_signed" >"$signature_status" 2>"$signature_said" \
+        && signature_ran=1
+    elif signature_locks="$(gpg_fetches_no_key "$signature_home" 2>"$signature_said")"; then
+      signature_tool=gpg
+      # Each option is a word of its own.
+      # shellcheck disable=SC2086
+      gpg --homedir "$signature_home" --no-default-keyring --keyring "$signature_keyring" \
+          $signature_locks --batch --status-fd 1 --verify "$signature_file" "$signature_signed" \
+          >"$signature_status" 2>"$signature_said" \
+        && signature_ran=1
+    fi
+  fi
+  SIGNATURE_SAID="$(sed -n '/[^[:space:]]/h; ${x;p;}' "$signature_said" 2>/dev/null)" || SIGNATURE_SAID=""
+  signature_verdict=""
+  signature_signer=""
+  if grep -Eq '^\[GNUPG:\] (BADSIG|EXPSIG|PLAINTEXT)( |$)' "$signature_status"; then
+    signature_verdict=refused
+  elif grep -Eq '^\[GNUPG:\] (REVKEYSIG|KEYREVOKED)( |$)' "$signature_status"; then
+    signature_verdict=revoked
+  elif grep -q '^\[GNUPG:\] ERRSIG ' "$signature_status"; then
+    # The reason an ERRSIG line gives, before the signer's fingerprint: 9
+    # where the tool has no key for the signer, 4 where it does not know the
+    # signature's algorithm.
+    case "$(awk '$1 == "[GNUPG:]" && $2 == "ERRSIG" { print $8; exit }' "$signature_status" 2>/dev/null)" in
+      9)
+        signature_verdict=other
+        if [ "$signature_tool" = gpg ] \
+            && ! gpg --homedir "$signature_home" --no-default-keyring --keyring "$signature_keyring" \
+              --batch --with-colons --list-keys 2>/dev/null | grep -q '^pub:'; then
+          signature_verdict=unread
+        fi
+        ;;
+      4) ;;
+      *) signature_verdict=refused ;;
+    esac
+  elif grep -Eq '^\[GNUPG:\] (GOODSIG|EXPKEYSIG) ' "$signature_status"; then
+    if [ "$signature_ran" -eq 1 ] && [ -n "$signature_subkeys" ]; then
+      signature_listed=0
+      signature_signer="$(signature_by_listed_subkey "$signature_status" "$signature_subkeys" "$signature_primary")" \
+        || signature_listed=$?
+      case "$signature_listed" in
+        0) return 0 ;;
+        11) signature_verdict=unlisted ;;
+        12) signature_verdict=expired ;;
+        *) signature_verdict=unreadable ;;
+      esac
+    elif grep -q '^\[GNUPG:\] EXPKEYSIG ' "$signature_status"; then
+      signature_verdict=expired
+    elif [ "$signature_ran" -eq 1 ] && grep -q '^\[GNUPG:\] VALIDSIG ' "$signature_status"; then
+      return 0
+    fi
+  fi
+  case "$signature_verdict" in
+    '') ;;
+    unread)
+      SIGNATURE_KIND=unread
+      SIGNATURE_SAID="gpg did not read the key it was given, as it does where GnuPG keeps keys with its key daemon"
+      ;;
+    other|unlisted)
+      SIGNATURE_KIND=other
+      if [ -n "$signature_subkeys" ]; then
+        SIGNATURE_FAULT="is by a key this installer does not carry"
+      else
+        SIGNATURE_FAULT="is by another key than the one named"
+      fi
+      [ "$signature_verdict" = other ] || SIGNATURE_SAID="it is signed by the key $signature_signer"
+      ;;
+    *)
+      SIGNATURE_KIND=refused
+      SIGNATURE_FAULT="does not hold"
+      case "$signature_verdict" in
+        revoked) SIGNATURE_SAID="the key that signed it was revoked" ;;
+        expired) SIGNATURE_SAID="the key that signed it has expired" ;;
+        unreadable) SIGNATURE_SAID="it is not one signature in the form this installer reads" ;;
+        *) ;;
+      esac
+      ;;
+  esac
+  return 1
 }
 
 # Whether the detached signature in the file $2 of the file $1 is a good one
-# by the release key, or by the key TIRION_GPG_KEY_PATH names, as the root
-# installer takes it: gpgv checks it or, where gpgv is not installed, gpg,
-# either against that key alone, as the keyring file release_keyring makes of
-# it. Read that way the key is imported nowhere, so the check needs no agent
-# of GnuPG's: gpg asks its agent about every key it imports, and fails the
-# import where none can start, as on a system that has gpg without gpg-agent.
-# gpgv comes first because it reads the keyring it is given and no
-# configuration, where gpg leaves every keyring file out on a system set to
-# keep its keys with GnuPG's key daemon (use-keyboxd), and is told to fetch
-# no key (gpg_fetches_no_key): a gpg that cannot be told so is not run, and
-# the signature could not be checked. A key that expired or was revoked makes
-# no good signature, and neither does a signature that carries data of its own.
-# For the key this installer carries, the signer must be a key of its
-# primary key, RELEASE_KEY_PRIMARY: a signature either tool calls good by any
-# other key is none. A key a person names has no such pin, and any key of its
-# file signs. Where the signature is not good, RELEASE_SIGNATURE_FAULT says
-# which of two it is: `does not hold` where the tool found a signature that
-# is not a good one by the key, by the statuses that refuse it, and `could
-# not be checked` where it gave no such verdict, as when the keyring cannot
-# be made or the tool cannot run. RELEASE_SIGNATURE_SAID holds the last line
-# that was said of it.
+# by the release key this installer carries, with its subkeys' lines and its
+# primary key, or by the key TIRION_GPG_KEY_PATH names, which has neither,
+# as the root installer takes it (signature_good).
 release_signature_good() {
   release_signed="$1"
   release_signature="$2"
-  RELEASE_SIGNATURE_SAID=""
-  RELEASE_SIGNATURE_FAULT="could not be checked"
   if [ -n "${TIRION_GPG_KEY_PATH:-}" ]; then
-    release_signing_key="$TIRION_GPG_KEY_PATH"
-    release_signing_primary=""
+    signature_good "$TIRION_GPG_KEY_PATH" "$release_signed" "$release_signature" "" ""
+    return
+  fi
+  [ -f "$tmpdir/release-key.asc" ] || release_key > "$tmpdir/release-key.asc"
+  [ -f "$tmpdir/release-key-subkeys" ] || release_key_subkeys > "$tmpdir/release-key-subkeys"
+  signature_good "$tmpdir/release-key.asc" "$release_signed" "$release_signature" \
+    "$tmpdir/release-key-subkeys" "$RELEASE_KEY_PRIMARY"
+}
+
+# Stops where the release signature of the file named $1 is not good, in the
+# words and with the step of its kind (signature_good): a signature gpg could
+# not read its key for asks for gpgv, one by a key this copy of the installer
+# does not carry for the public install command, whose installer carries the
+# key of every release, and any other for a run again.
+release_signature_failed() {
+  release_refused="$1"
+  FAILURE_DETAIL="the release signature of $release_refused $SIGNATURE_FAULT${SIGNATURE_SAID:+: $SIGNATURE_SAID}"
+  case "$SIGNATURE_KIND" in
+    unread)
+      err "Couldn't check the signatures of Tirion's release with this system's gpg · nothing changed · install gpgv (the gpgv package), then run this command again"
+      ;;
+    other)
+      [ -n "${TIRION_GPG_KEY_PATH:-}" ] \
+        || err "Couldn't check $(selected_build) with this copy of the installer · nothing changed · install with the current one: $(current_installer_command), and if that fails too, report it at $RELEASE_ISSUES_URL"
+      ;;
+    *) ;;
+  esac
+  download_failed "$FAILURE_DETAIL"
+}
+
+# The public install command with the options this run was given, which
+# runs the installer the public home serves now and does what this run was
+# asked: a preview stays a preview, and a run without Tirion Desktop adds
+# none.
+current_installer_command() {
+  if [ -n "$GIVEN_OPTIONS" ]; then
+    install_command_with "$GIVEN_OPTIONS"
   else
-    release_signing_key="$tmpdir/release-key.asc"
-    release_signing_primary="$RELEASE_KEY_PRIMARY"
-    [ -f "$release_signing_key" ] || release_key > "$release_signing_key"
+    printf '%s' "$INSTALL_COMMAND"
   fi
-  release_gpg_home="$tmpdir/release-gnupg"
-  release_gpg_keyring="$release_gpg_home/release-key.gpg"
-  release_gpg_said="$tmpdir/release-gpg-said"
-  release_gpg_status="$tmpdir/release-gpg-status"
-  rm -rf "$release_gpg_home"
-  : > "$release_gpg_status"
-  release_gpg_ran=0
-  if mkdir "$release_gpg_home" 2>"$release_gpg_said" && chmod 700 "$release_gpg_home" 2>"$release_gpg_said" \
-      && release_keyring "$release_signing_key" >"$release_gpg_keyring" 2>"$release_gpg_said"; then
-    if [ ! -s "$release_gpg_keyring" ]; then
-      printf '%s\n' "no public key could be read from $release_signing_key" >"$release_gpg_said"
-    elif have gpgv; then
-      gpgv --homedir "$release_gpg_home" --keyring "$release_gpg_keyring" --status-fd 1 \
-          "$release_signature" "$release_signed" >"$release_gpg_status" 2>"$release_gpg_said" \
-        && release_gpg_ran=1
-    elif release_gpg_locks="$(gpg_fetches_no_key "$release_gpg_home" 2>"$release_gpg_said")"; then
-      # Each option is a word of its own.
-      # shellcheck disable=SC2086
-      gpg --homedir "$release_gpg_home" --no-default-keyring --keyring "$release_gpg_keyring" \
-          $release_gpg_locks --batch --status-fd 1 --verify "$release_signature" "$release_signed" \
-          >"$release_gpg_status" 2>"$release_gpg_said" \
-        && release_gpg_ran=1
-    fi
-  fi
-  if grep -Eq '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|PLAINTEXT)( |$)' "$release_gpg_status"; then
-    RELEASE_SIGNATURE_FAULT="does not hold"
-  elif [ "$release_gpg_ran" -eq 1 ] \
-      && grep -q '^\[GNUPG:\] GOODSIG ' "$release_gpg_status" \
-      && grep -q '^\[GNUPG:\] VALIDSIG ' "$release_gpg_status"; then
-    [ -n "$release_signing_primary" ] \
-      && ! signature_under_primary "$release_gpg_status" "$release_signing_primary" || return 0
-    RELEASE_SIGNATURE_FAULT="does not hold"
-    RELEASE_SIGNATURE_SAID="the key that signed it is no key of the release key this installer carries"
-    return 1
-  fi
-  RELEASE_SIGNATURE_SAID="$(sed -n '/[^[:space:]]/h; ${x;p;}' "$release_gpg_said" 2>/dev/null)"
-  return 1
 }
 
 # The protocols a request of the release source to $1 takes: https, but for
@@ -5662,7 +5861,7 @@ select_release() {
     release_asset "$RELEASE_MANIFEST.asc" "$release_details" \
       || release_asset_failed "$RELEASE_MANIFEST.asc"
     release_signature_good "$release_details/$RELEASE_MANIFEST" "$release_details/$RELEASE_MANIFEST.asc" \
-      || download_failed "the release signature of $RELEASE_MANIFEST $RELEASE_SIGNATURE_FAULT${RELEASE_SIGNATURE_SAID:+: $RELEASE_SIGNATURE_SAID}"
+      || release_signature_failed "$RELEASE_MANIFEST"
   fi
   read_release_manifest "$release_details/$RELEASE_MANIFEST" || download_failed "$RELEASE_MANIFEST_PROBLEM"
   if [ -z "$RELEASE_ARCHIVE_SHA256" ] || [ -z "$RELEASE_ARCHIVE_SIZE" ]; then
@@ -5697,7 +5896,7 @@ check_release_archive() {
     || download_failed "$ARCHIVE is not the size $RELEASE_MANIFEST names, $RELEASE_ARCHIVE_SIZE bytes"
   [ -n "$signature_dir" ] || return 0
   release_signature_good "$artifact_dir/$ARCHIVE" "$signature_dir/$ARCHIVE.asc" \
-    || download_failed "the release signature of $ARCHIVE $RELEASE_SIGNATURE_FAULT${RELEASE_SIGNATURE_SAID:+: $RELEASE_SIGNATURE_SAID}"
+    || release_signature_failed "$ARCHIVE"
   info "Verified the release signature of $ARCHIVE"
 }
 
@@ -5723,7 +5922,7 @@ select_release_desktop() {
       release_asset "$DESKTOP_MANIFEST.asc" "$desktop_manifest_dir" \
         || desktop_request_failed "could not download $DESKTOP_MANIFEST.asc of $(selected_build)"
       release_signature_good "$desktop_manifest_file" "$desktop_manifest_dir/$DESKTOP_MANIFEST.asc" \
-        || desktop_fail "the release signature of $DESKTOP_MANIFEST $RELEASE_SIGNATURE_FAULT${RELEASE_SIGNATURE_SAID:+: $RELEASE_SIGNATURE_SAID}"
+        || desktop_fail "the release signature of $DESKTOP_MANIFEST $SIGNATURE_FAULT${SIGNATURE_SAID:+: $SIGNATURE_SAID}"
     fi
     : > "$desktop_manifest_dir/checked"
   fi
@@ -5775,7 +5974,7 @@ download_release_desktop() {
     release_asset "$DESKTOP_FILE.asc" "$desktop_download_dir" \
       || desktop_request_failed "could not download $DESKTOP_FILE.asc of $(selected_build)"
     release_signature_good "$desktop_package" "$desktop_package.asc" \
-      || desktop_fail "the release signature of $DESKTOP_FILE $RELEASE_SIGNATURE_FAULT${RELEASE_SIGNATURE_SAID:+: $RELEASE_SIGNATURE_SAID}"
+      || desktop_fail "the release signature of $DESKTOP_FILE $SIGNATURE_FAULT${SIGNATURE_SAID:+: $SIGNATURE_SAID}"
   fi
   mkdir -p "$tmpdir/desktop-record" || desktop_fail "could not write $DESKTOP_APP_LABEL's release record"
   printf '{"format":%s,"platform":%s,"arch":%s,"commit":%s,"version":%s,"file":%s,"sha256":%s}\n' \
@@ -5875,9 +6074,9 @@ discard_stage_assembly() {
   done
 }
 
-# Downloads the platform archive and its checksum into artifact_dir, with its
-# detached signature into signature_dir where gpg and the release key are
-# there to check it.
+# Downloads the platform archive and its checksum into artifact_dir, and its
+# detached signature into signature_dir where this run checks the archive's
+# signature.
 download_platform_archive() {
   [ ! -f "$artifact_dir/$ARCHIVE" ] || return 0
     download_release_archive
@@ -5885,9 +6084,9 @@ download_platform_archive() {
 }
 
 # Stages the CLI: the platform archive held to its published checksum and,
-# where one was downloaded, to its detached signature, then the tirion it
-# holds, with its macOS signature and, on ARM Linux, its native image
-# checked.
+# where one was downloaded, to its detached signature, as a release's are
+# held (signature_good), then the tirion it holds, with its macOS signature
+# and, on ARM Linux, its native image checked.
 stage_cli() {
   download_platform_archive
   # A driver that stages alone reads the check as a step of its own; a run

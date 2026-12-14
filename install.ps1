@@ -450,8 +450,36 @@ function Write-TirionDogfoodFailure {
     if (Test-TirionDogfoodColorSupport) {
         Write-Host "$($script:TirionDogfoodLabel): $Text" -ForegroundColor Red
     } else {
-        [Console]::Error.WriteLine("$($script:TirionDogfoodLabel): $Text")
+        Write-TirionDogfoodErrorLine "$($script:TirionDogfoodLabel): $Text"
     }
+}
+
+# Whether the PowerShell host $HostName shows the person the lines this
+# installer writes on the error stream only when they go through the host.
+# The console host writes [Console] to the console the person reads, or to
+# the file or pipe it was given, as the pipes `tirion update install` reads,
+# and a program that runs PowerShell itself, the default host, reads its own
+# streams. Any other host, such as PowerShell ISE, shows what goes through
+# it, and [Console] there reaches no console, or one nobody sees.
+function Test-TirionDogfoodHostShowsLines {
+    param([string] $HostName = $Host.Name)
+    return $HostName -cne 'ConsoleHost' -and $HostName -cne 'Default Host'
+}
+
+# Writes $Text as a line of the error stream, or through the host where only
+# the host shows it (Test-TirionDogfoodHostShowsLines) or the stream refuses
+# it, so the person who ran the command reads it.
+function Write-TirionDogfoodErrorLine {
+    param([AllowEmptyString()][string] $Text)
+    if (-not (Test-TirionDogfoodHostShowsLines)) {
+        try {
+            [Console]::Error.WriteLine($Text)
+            return
+        } catch {
+            $null = $_
+        }
+    }
+    Write-Host $Text
 }
 
 function Write-TirionDogfoodSummaryLine {
@@ -4375,16 +4403,22 @@ function Get-TirionDogfoodHeartbeatText {
 # heartbeat mark. Either ends by saying how long the wait took.
 function Start-TirionDogfoodHeartbeat {
     param([Parameter(Mandatory = $true)][string] $Activity)
-    $console = $false
-    try {
-        # A line wider than the window wraps, and only its last row could be
-        # rewritten.
-        $widest = (Get-TirionDogfoodHeartbeatText -Activity $Activity -ElapsedSeconds 35999).Length
-        $console = -not [Console]::IsErrorRedirected -and [Console]::WindowWidth -gt $widest
-    } catch {
-        $console = $false
-    }
+    # A line wider than the window wraps, and only its last row could be
+    # rewritten. A host that shows only what goes through it redraws nothing.
+    $widest = (Get-TirionDogfoodHeartbeatText -Activity $Activity -ElapsedSeconds 35999).Length
+    $console = -not (Test-TirionDogfoodHostShowsLines) -and (Test-TirionDogfoodWideErrorConsole -Columns $widest)
     return @{ Activity = $Activity; Clock = [Diagnostics.Stopwatch]::StartNew(); Console = $console; Said = [long]0; Shown = '' }
+}
+
+# Whether the error stream is a console wider than $Columns, where a line can
+# be redrawn in place; no where that cannot be told.
+function Test-TirionDogfoodWideErrorConsole {
+    param([Parameter(Mandatory = $true)][int] $Columns)
+    try {
+        return -not [Console]::IsErrorRedirected -and [Console]::WindowWidth -gt $Columns
+    } catch {
+        return $false
+    }
 }
 
 function Update-TirionDogfoodHeartbeat {
@@ -4397,17 +4431,26 @@ function Update-TirionDogfoodHeartbeat {
         Write-TirionDogfoodHeartbeatLine $Heartbeat (Get-TirionDogfoodHeartbeatText -Activity $Heartbeat.Activity -ElapsedSeconds $elapsed)
     } elseif ($mark -gt $Heartbeat.Said) {
         $Heartbeat.Said = $mark
-        [Console]::Error.WriteLine((Get-TirionDogfoodHeartbeatText -Activity $Heartbeat.Activity -ElapsedSeconds $mark))
+        Write-TirionDogfoodErrorLine (Get-TirionDogfoodHeartbeatText -Activity $Heartbeat.Activity -ElapsedSeconds $mark)
     }
 }
 
 # Rewrites a console's heartbeat line in place: the one line this installer
-# redraws, and only on an interactive console it fits.
+# redraws, and only on an interactive console it fits. A console that
+# refuses the redraw ends it: the line, and each one after it, is written
+# whole (Write-TirionDogfoodErrorLine), and the wait goes on.
 function Write-TirionDogfoodHeartbeatLine {
     param([hashtable] $Heartbeat, [string] $Text)
     if ($Text -ceq $Heartbeat.Shown) { return }
-    [Console]::Error.Write("`r" + $Text.PadRight($Heartbeat.Shown.Length))
-    $Heartbeat.Shown = $Text
+    try {
+        [Console]::Error.Write("`r" + $Text.PadRight($Heartbeat.Shown.Length))
+        $Heartbeat.Shown = $Text
+    } catch {
+        $Heartbeat.Console = $false
+        $Heartbeat.Shown = ''
+        $Heartbeat.Said = Get-TirionDogfoodHeartbeatMark $Heartbeat.Clock.Elapsed.TotalSeconds
+        Write-TirionDogfoodErrorLine $Text
+    }
 }
 
 # Ends a heartbeat that said anything by saying how long its wait took.
@@ -4418,9 +4461,16 @@ function Stop-TirionDogfoodHeartbeat {
         -ElapsedSeconds $Heartbeat.Clock.Elapsed.TotalSeconds -Ended
     if ($Heartbeat.Console) {
         Write-TirionDogfoodHeartbeatLine $Heartbeat $text
-        [Console]::Error.WriteLine()
     } else {
-        [Console]::Error.WriteLine($text)
+        Write-TirionDogfoodErrorLine $text
+    }
+    # The line drawn in place ends; a console that refuses that gets it whole.
+    if ($Heartbeat.Console) {
+        try {
+            [Console]::Error.WriteLine()
+        } catch {
+            Write-TirionDogfoodErrorLine $text
+        }
     }
     $Heartbeat.Shown = ''
     $Heartbeat.Said = [long]0
@@ -4519,16 +4569,57 @@ try {
 }
 '@
 
+# The program a child shell of this PowerShell runs. In the console host the
+# process is PowerShell's console program, whatever its file is named, as a
+# preview's or a portable build's may be, and the child runs that same
+# program. Any other host runs the engine in a program that is no shell:
+# PowerShell ISE's powershell_ise.exe, which opens a window that runs no
+# command and never ends, or a program that runs the engine itself. There the
+# child runs its edition's console program from the engine's own folder,
+# $PSHOME: powershell.exe for Windows PowerShell, pwsh for PowerShell 7
+# (pwsh.exe on Windows). A folder that holds none stops the step, before
+# anything starts, saying what was looked for and the way on in the cause a
+# caller shows.
+function Get-TirionDogfoodChildShell {
+    param(
+        [string] $HostName = $Host.Name,
+        # The program this process runs, read where the host is the console.
+        [string] $Program,
+        [string] $PowerShellHome = $PSHOME,
+        [string] $Edition = $PSVersionTable.PSEdition,
+        [bool] $OnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+    )
+    if ($HostName -ceq 'ConsoleHost') {
+        if (-not $Program) {
+            # A program that cannot be read is looked for as in another host.
+            try { $Program = [string](Get-Process -Id $PID -ErrorAction Stop).Path } catch { $Program = '' }
+        }
+        if ($Program) { return $Program }
+    }
+    $name = if ($Edition -ceq 'Core') { if ($OnWindows) { 'pwsh.exe' } else { 'pwsh' } } else { 'powershell.exe' }
+    $found = if ($PowerShellHome) { Join-Path $PowerShellHome $name } else { '' }
+    if (-not $found -or -not (Test-Path -LiteralPath $found -PathType Leaf)) {
+        $folder = if ($PowerShellHome) { $PowerShellHome } else { 'no folder' }
+        throw (New-TirionDogfoodFailure -Kind installer -Message (
+                "Couldn't start a PowerShell of this one's kind" + $TirionDogfoodJoin + 'nothing was started' + $TirionDogfoodJoin +
+                'run this command again in powershell.exe or pwsh') -Detail (
+                "the folder of this PowerShell, $folder, holds no $name to run PowerShell in" + $TirionDogfoodJoin +
+                'run this command again in powershell.exe or pwsh'))
+    }
+    return $found
+}
+
 # Runs the program $Binary with $Arguments, or, with no $Binary, the
 # PowerShell $Command in a child shell of this one's kind
-# ($TirionDogfoodChildShellCommand), without a window and with its output
-# kept, and returns its exit code with what it printed. It waits for the
-# program's end, then for the end of its output, however long either takes,
-# as a program slow to start, as one a scanner checks, answers as one that
-# started at once, and a program it started can hold its output past its
-# end: no clock ends either wait, and -Activity names what the wait says it
-# waits for once it lasts. A run stopped meanwhile stops the program at
-# once, as a question to a program that changes nothing; with
+# (Get-TirionDogfoodChildShell, $TirionDogfoodChildShellCommand), without a
+# window and with its output kept, and returns its exit code with what it
+# printed. It waits for the program's end, then for the end of its output,
+# however long either takes, as a program slow to start, as one a scanner
+# checks, answers as one that started at once, and a program it started can
+# hold its output past its end: no clock ends either wait, and -Activity
+# names what the wait says it waits for once it lasts. A run stopped
+# meanwhile stops the program at once, as a question to a program that
+# changes nothing; with
 # -WaitForCompletion it waits for the program's end then too, as a command
 # that moves files must end before this run removes what it reads. It runs
 # with telemetry and update checks off, or with -PreserveUserEnvironment in
@@ -4560,7 +4651,7 @@ function Invoke-TirionDogfoodShellCommand {
     } else {
         $plainCommand = $TirionDogfoodChildShellCommand.Replace('<command>', $Command)
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($plainCommand))
-        $start.FileName = (Get-Process -Id $PID).Path
+        $start.FileName = Get-TirionDogfoodChildShell
         # A command loads a script it runs as text (Complete-TirionDogfoodCurrentInstallation),
         # which no execution policy holds, a Group Policy that allows signed
         # scripts alone included, as -ExecutionPolicy does not override one.
@@ -4620,18 +4711,32 @@ function Invoke-TirionDogfoodShellCommand {
         }
     } finally {
         try {
-            Stop-TirionDogfoodHeartbeat $heartbeat
+            # What this run says of a wait never ends the wait: a line its
+            # stream or host refuses, or a command PowerShell refuses once the
+            # person stopped the run, leaves it to run.
+            try { Stop-TirionDogfoodHeartbeat $heartbeat } catch { $null = $_ }
             # A run stopped while the program runs: one that moves files
             # finishes them before cleanup can touch its inputs, and any
             # other is stopped at once.
             if ($started -and -not $process.HasExited) {
                 if ($WaitForCompletion) {
-                    [Console]::Error.WriteLine("$($script:TirionDogfoodLabel): Waiting for Tirion to finish safely before cleanup.")
-                    $cleanup = Start-TirionDogfoodHeartbeat -Activity 'waiting for Tirion to finish its file operations'
                     try {
-                        while (-not $process.WaitForExit(500)) { Update-TirionDogfoodHeartbeat $cleanup }
+                        [Console]::Error.WriteLine("$($script:TirionDogfoodLabel): Waiting for Tirion to finish safely before cleanup.")
+                    } catch {
+                        $null = $_
+                    }
+                    $cleanup = $null
+                    try {
+                        $cleanup = Start-TirionDogfoodHeartbeat -Activity 'waiting for Tirion to finish its file operations'
+                    } catch {
+                        $null = $_
+                    }
+                    try {
+                        while (-not $process.WaitForExit(500)) {
+                            try { Update-TirionDogfoodHeartbeat $cleanup } catch { $null = $_ }
+                        }
                     } finally {
-                        Stop-TirionDogfoodHeartbeat $cleanup
+                        try { Stop-TirionDogfoodHeartbeat $cleanup } catch { $null = $_ }
                     }
                 } else {
                     try {
@@ -6775,10 +6880,11 @@ function Test-TirionDogfoodNothingLeftToUpdate {
     return $true
 }
 
-# Writes $Text, what a command this run started said, on the error stream.
+# Writes $Text, what a command this run started said, on the error stream
+# (Write-TirionDogfoodErrorLine).
 function Write-TirionDogfoodRecoveryLine {
     param([string] $Text)
-    [Console]::Error.WriteLine((Format-TirionDogfoodConsoleText $Text))
+    Write-TirionDogfoodErrorLine (Format-TirionDogfoodConsoleText $Text)
 }
 
 # $Value as a single-quoted PowerShell literal, for a command line another

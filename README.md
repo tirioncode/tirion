@@ -172,6 +172,14 @@ script, `installer/install.sh` or `installer/install.ps1`: no manifest names
 it, so it is trusted as this repository serves it at the release's tag.
 Tirion's own updates check the manifests' signatures on every platform.
 
+SonarSource replaces the subkey it signs with about twice a year. The
+installer carries the key of each release's day, and still takes a release
+that was signed before its subkey's expiry date once that date has passed.
+Each release also carries the key it was signed with,
+`tirion-release-key.pgp`, under the fingerprint below: to check by hand a
+release an earlier subkey signed, import that file in place of
+`sonarsource-public.key`.
+
 To check a download yourself, each archive and package of a
 [release](https://github.com/tirioncode/tirion/releases) has a `.sha256` file
 and an `.asc` signature by SonarSource's release key, and each manifest,
@@ -186,7 +194,11 @@ gpg --verify tirion-x86_64-unknown-linux-musl.tar.gz.asc tirion-x86_64-unknown-l
 
 Take the download only if gpg says `Good signature` and prints the key's
 fingerprint, `679F 1EE9 2B19 609D E816 FDE8 1DB1 98F9 3525 EC1A`, with or
-without the spaces.
+without the spaces. Don't take it where gpg also says that the key or the
+subkey has been revoked. Where it says `This key has expired`, as it does
+of a release an earlier subkey signed, gpg has not checked that the
+signature was made before that date: the installer checks it, so install
+such a release with the installer.
 
 </details>
 
