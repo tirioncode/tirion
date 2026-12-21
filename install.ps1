@@ -1347,7 +1347,8 @@ function Get-TirionDogfoodFileSystemItem {
     catch [IO.FileNotFoundException] { return }
     catch [IO.DirectoryNotFoundException] { return }
     $directory = ($attributes -band [IO.FileAttributes]::Directory) -ne 0
-    $length = if (-not $directory -and ($attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+    $regular = -not $directory -and ($attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0
+    $length = if ($regular) {
         ([IO.FileInfo]::new($native)).Length
     } else { 0 }
     [pscustomobject]@{
@@ -1355,6 +1356,7 @@ function Get-TirionDogfoodFileSystemItem {
         Name = [IO.Path]::GetFileName($Path.TrimEnd('\', '/'))
         Attributes = $attributes
         PSIsContainer = $directory
+        IsRegularFile = $regular
         Length = $length
     }
 }
@@ -4757,8 +4759,7 @@ function Invoke-TirionDogfoodShellCommand {
 function Test-TirionDogfoodRegularFile {
     param([Parameter(Mandatory = $true)][string] $Path)
     $item = Get-TirionDogfoodFileSystemItem $Path
-    return $null -ne $item -and -not $item.PSIsContainer -and
-        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0
+    return $null -ne $item -and $item.IsRegularFile
 }
 
 # The failure of the app part, which the line before it already said.
@@ -6533,6 +6534,46 @@ function Copy-TirionDogfoodStagedFile {
     }
 }
 
+# A scanner can remove an executable during extraction. Only read the
+# ZIP's file list to explain a missing file. The absence alone cannot
+# tell us whether the release is incomplete or what removed the file.
+function Assert-TirionDogfoodUnpackedImage {
+    param([string] $Archive, [string] $Image)
+    $item = Get-TirionDogfoodFileSystemItem $Image
+    if ($null -ne $item -and $item.IsRegularFile) { return }
+
+    $name = [IO.Path]::GetFileName($Archive)
+    $file = [IO.Path]::GetFileName($Image)
+    $message = "Couldn't unpack $(Get-TirionDogfoodSelectedBuild $script:TirionDogfoodReleaseVersion)" +
+        $TirionDogfoodJoin + 'nothing changed' + $TirionDogfoodJoin
+    if ($null -ne $item) {
+        throw (New-TirionDogfoodFailure -Kind installer -Message ($message + $script:TirionDogfoodAgainOrReport) `
+            -Detail "$file wasn't a regular file after unpacking $name")
+    }
+    try {
+        # Windows PowerShell 5.1 keeps ZipFile in a separate assembly.
+        if (-not ('System.IO.Compression.ZipFile' -as [type])) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+        }
+        $zip = [IO.Compression.ZipFile]::OpenRead((ConvertTo-TirionDogfoodNativePath $Archive))
+        try {
+            # Expand-Archive places ./file and .\file at the root too.
+            $included = ($zip.Entries.FullName -replace '\A(?:\.[\\/])+', '') -icontains $file
+        } finally {
+            $zip.Dispose()
+        }
+    } catch {
+        throw (New-TirionDogfoodFailure -Kind installer -Message ($message + $script:TirionDogfoodAgainOrReport) `
+            -Detail "$file was missing after extraction. Couldn't read the file list of $name. $($_.Exception.Message)")
+    }
+    if (-not $included) {
+        throw (New-TirionDogfoodIncompleteFailure -Detail "$name has no $file at the top level")
+    }
+    throw (New-TirionDogfoodFailure -Kind installer -Message ($message +
+            "check Windows Security > Protection history or your antivirus log for $file") `
+        -Detail 'The ZIP contains the file, but it was missing after extraction')
+}
+
 # Stages the CLI: the platform archive as published, held to the one
 # SHA-256 its checksum names for it, and every file it holds unpacked into
 # cli\bin, tirion.exe and its helpers among them, native images on an ARM64
@@ -6571,11 +6612,7 @@ function Add-TirionDogfoodStagedCli {
     # nothing runs before the checks below.
     Invoke-TirionDogfoodWhileFileHeld -Path $Archive -Action { Expand-Archive -LiteralPath $Archive -DestinationPath $bin -Force }
     $images = @($TirionDogfoodExecutables | ForEach-Object { Join-Path $bin $_ })
-    foreach ($image in $images) {
-        if (-not (Test-TirionDogfoodRegularFile -Path $image)) {
-            throw (New-TirionDogfoodIncompleteFailure -Detail "$name holds no $([IO.Path]::GetFileName($image))")
-        }
-    }
+    foreach ($image in $images) { Assert-TirionDogfoodUnpackedImage -Archive $Archive -Image $image }
     if ($TirionDogfoodWindowsArtifact -ceq 'tirion-windows-arm64-msvc' -and -not (Test-TirionDogfoodArm64Images -Paths $images)) {
         throw (New-TirionDogfoodDownloadFailure -Detail "$name holds no native ARM64 Tirion")
     }

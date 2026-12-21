@@ -3945,8 +3945,8 @@ desktop_macos_version() {
   esac
 }
 
-# Check the linked libraries and the graphics libraries loaded when the app
-# draws. glibc's ldd prints the loader's errors among the libraries: one it
+# Check linked libraries on every display, including older builds that
+# link the X11 keyboard library. glibc's ldd prints the loader's errors: one it
 # cannot find reads "libfoo.so.1 => not found", and one older than the app's
 # symbols need "<app>: <library path>: version `<version>' not found
 # (required by <app>)". A glibc too old is the system's release, which no
@@ -3996,7 +3996,17 @@ check_desktop_libraries() {
   fi
   if [ -n "$desktop_ldconfig" ]; then
     desktop_cached="$("$desktop_ldconfig" -p 2>/dev/null || true)"
-    for desktop_loaded in libwayland-client.so.0 libwayland-egl.so.1 libvulkan.so.1 libEGL.so.1; do
+    set -- libvulkan.so.1 libEGL.so.1
+    # Check the libraries loaded by the selected display backend. GPUI
+    # prefers native Wayland even when XWayland also sets DISPLAY.
+    if [ -z "${ZED_HEADLESS+x}" ]; then
+      if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        set -- "$@" libwayland-client.so.0 libwayland-egl.so.1
+      elif [ -n "${DISPLAY:-}" ]; then
+        set -- "$@" libxkbcommon-x11.so.0
+      fi
+    fi
+    for desktop_loaded do
       printf '%s\n' "$desktop_cached" | grep -qF "$desktop_loaded" \
         || desktop_missing="$desktop_missing $desktop_loaded"
     done
