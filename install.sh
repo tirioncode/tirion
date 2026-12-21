@@ -4429,13 +4429,14 @@ require_gnu_wget() {
 }
 
 validate_http_ca() {
+  CURL_CA_COPY=""
   HTTP_CA_FILE="${CURL_CA_BUNDLE:-${SSL_CERT_FILE:-}}"
   HTTP_CA_DIRECTORY="${SSL_CERT_DIR:-}"
-  http_ca_variable=CURL_CA_BUNDLE
-  [ -n "${CURL_CA_BUNDLE:-}" ] || http_ca_variable=SSL_CERT_FILE
+  HTTP_CA_VARIABLE=CURL_CA_BUNDLE
+  [ -n "${CURL_CA_BUNDLE:-}" ] || HTTP_CA_VARIABLE=SSL_CERT_FILE
   if [ -n "$HTTP_CA_FILE" ] && { [ ! -f "$HTTP_CA_FILE" ] || [ ! -r "$HTTP_CA_FILE" ]; }; then
     FAILURE_DETAIL="$HTTP_CA_FILE is not a file this user can read"
-    err "Couldn't read the certificates $http_ca_variable names · nothing changed · set $http_ca_variable to a readable PEM bundle, then run this command again"
+    err "Couldn't read the certificates $HTTP_CA_VARIABLE names · nothing changed · set $HTTP_CA_VARIABLE to a readable PEM bundle, then run this command again"
   fi
   if [ -n "$HTTP_CA_DIRECTORY" ] && { [ ! -d "$HTTP_CA_DIRECTORY" ] || [ ! -r "$HTTP_CA_DIRECTORY" ]; }; then
     FAILURE_DETAIL="$HTTP_CA_DIRECTORY is not a folder this user can read"
@@ -4462,9 +4463,9 @@ report_tls_failure() {
 
 # A request has no time limit of the installer's: it waits for GitHub's
 # answer, for as long as its connection stands, or for the person's stop. The
-# installer alone retries, so a request is tried HTTP_ATTEMPTS times in all
-# however its failures mix: the clients make one attempt each, and a download
-# starts over each time.
+# installer alone retries. All transient failures share HTTP_ATTEMPTS tries.
+# Repairing a local certificate file is separate and happens at most once
+# across all requests (unique_curl_roots).
 HTTP_ATTEMPTS=3
 
 # The status of the last HTTP response a request's headers record.
@@ -4517,6 +4518,53 @@ http_auth_config() {
   [ -n "${HTTP_AUTH_TOKEN:-}" ] || return 0
 }
 
+# Some versions of curl on macOS refuse a CA file that repeats a certificate.
+# An update can supply one when the system and a named bundle share roots.
+# Only try a private copy after that exact refusal, once, and only if the
+# entire file consists of plain PEM certificates, comments and blank lines.
+# Keep the first spelling of each certificate. Line breaks can differ.
+unique_curl_roots() {
+  [ -n "$HTTP_CA_FILE" ] && [ -z "$CURL_CA_COPY" ] || return 1
+  LC_ALL=C awk '
+    { sub(/\r$/, "") }
+    !inside && /^[[:space:]]*(#.*)?$/ { next }
+    !inside && /^-----BEGIN CERTIFICATE-----$/ {
+      inside = 1; block = $0 "\n"; body = ""; next
+    }
+    inside && /^-----END CERTIFICATE-----$/ && length(body) {
+      if (body in seen) repeated = 1
+      else { seen[body] = 1; printf "%s%s\n", block, $0 }
+      inside = 0; next
+    }
+    inside && /^[A-Za-z0-9+\/=]+$/ {
+      block = block $0 "\n"; body = body $0; next
+    }
+    { exit 1 }
+    END { if (inside || !repeated) exit 1 }
+  ' < "$HTTP_CA_FILE" > "$tmpdir/unique-roots.pem" || return 1
+  CURL_CA_COPY="$tmpdir/unique-roots.pem"
+}
+
+# Descriptor 3 carries the headers and effective URL. Read curl's diagnostic
+# separately so neither a header nor an address can suggest a certificate
+# failure. On that specific error, mark the last line in place of the URL.
+curl_transfer() {
+  # Change only the selected file in this subshell. An explicit --cacert
+  # would also stop curl reading SSL_CERT_DIR alongside SSL_CERT_FILE.
+  if [ -n "${CURL_CA_COPY:-}" ]; then export "$HTTP_CA_VARIABLE=$CURL_CA_COPY"; fi
+  curl_status=0
+  curl_error="$(
+    http_auth_config | "$CURL_COMMAND" -q --config - --fail --silent --show-error --location \
+      --proto "${HTTP_PROTOCOLS:-=https}" --proto-redir =https --dump-header - --write-out '%{url_effective}' \
+      "$@" 2>&1 >&3
+  )" || curl_status=$?
+  case "$curl_status:$curl_error" in
+    35:*"cert already in hash table"*) printf '\nduplicate certificate' ;;
+    *) [ -z "$curl_error" ] || printf '%s\n' "$curl_error" >&"${HTTP_ERRORS_FD:-2}" ;;
+  esac
+  return "$curl_status"
+}
+
 # curl reads its configuration from its input, an empty one, and writes the
 # response headers, then the address it ended at, to its output, which this
 # run keeps in memory. It takes https alone, but where HTTP_PROTOCOLS names
@@ -4531,12 +4579,13 @@ curl_download() {
   curl_download_attempt=1
   while :; do
     curl_download_status=0
-    curl_download_answer="$(
-      http_auth_config | "$CURL_COMMAND" -q --config - --fail --silent --show-error --location \
-        --proto "${HTTP_PROTOCOLS:-=https}" --proto-redir =https --dump-header - --write-out '%{url_effective}' \
-        "$@" "$curl_download_url" 2>&"${HTTP_ERRORS_FD:-2}"
-    )" || curl_download_status=$?
+    curl_download_answer="$(curl_transfer "$@" "$curl_download_url" 3>&1)" || curl_download_status=$?
     curl_effective_url="$(printf '%s\n' "$curl_download_answer" | tail -n 1)"
+    if [ "$curl_download_status" -eq 35 ] && [ "$curl_effective_url" = "duplicate certificate" ]; then
+      if unique_curl_roots; then continue; fi
+      FAILURE_DETAIL="curl exit 35: cert already in hash table"
+      err "Couldn't load the trusted certificates · nothing changed · curl found the same certificate twice · set CURL_CA_BUNDLE to a PEM file with each trusted certificate listed once, then run this command again"
+    fi
     printf '%s\n' "$curl_download_answer" | sed '$d' | without_location > "$curl_download_headers"
     case "$curl_download_status" in
       60|77)
