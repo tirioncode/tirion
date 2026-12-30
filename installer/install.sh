@@ -1240,9 +1240,13 @@ append_profile_source() {
   fi
   # `:` is a special built-in: dash, ksh and busybox sh exit outright when
   # its redirection fails, so the regular `true` creates the file.
-  if [ ! -f "$profile" ] && ! { true > "$profile"; } 2>/dev/null; then
-    record_shell_update_failure "$profile" "the shell profile is not writable" "$profile_step"
-    return
+  profile_made=0
+  if [ ! -f "$profile" ]; then
+    if ! { true > "$profile"; } 2>/dev/null; then
+      record_shell_update_failure "$profile" "the shell profile is not writable" "$profile_step"
+      return
+    fi
+    profile_made=1
   fi
   # A line edited on Windows ends in a carriage return, and is the same line.
   if grep -Fqx -e "$source_line" -e "$source_line$carriage_return" \
@@ -1257,7 +1261,7 @@ append_profile_source() {
     return
   fi
   added_status=0
-  add_to_profile "$profile" "$ENV_COMMENT" "$source_line" || added_status=$?
+  add_to_profile "$profile" "$profile_made" "$ENV_COMMENT" "$source_line" || added_status=$?
   case "$added_status" in
     0) say "Configured $profile" ;;
     1) record_shell_update_failure "$profile" "the shell profile is not writable" "$profile_step" ;;
@@ -1284,7 +1288,7 @@ profile_file() {
   printf '%s' "$profile_path"
 }
 
-# Adds the lines given after $1 to the startup file $1 as one change, so a
+# Adds the lines given after $2 to the startup file $1 as one change, so a
 # setup stopped at any moment, its programs ended at once, leaves the file
 # as it was or with every line, never part of one: a copy of the file, its
 # permissions kept, gets the lines beside it and is renamed over it. It
@@ -1292,9 +1296,15 @@ profile_file() {
 # one other names reach as hard links, one another user owns, or one no
 # copy can be made beside or renamed over, it leaves the file as it was and
 # answers 2; where the file itself is not writable, 1.
+#
+# A blank line goes before the lines in a file that was there, and none in
+# one this run made, $2 being 1: a file that holds the lines from its first
+# line on is one the install made, and the uninstall that finds nothing else
+# in it removes the file, where it leaves a person's own file in place.
 add_to_profile() {
   added_profile="$1"
-  shift
+  added_made="$2"
+  shift 2
   added_file="$(profile_file "$added_profile")"
   [ -w "$added_file" ] || return 1
   added_name="${added_file##*/}"
@@ -1306,7 +1316,7 @@ add_to_profile() {
       && [ -n "$(find "$added_file" -prune -links 1 -user "$(id -u 2>/dev/null)" 2>/dev/null)" ] \
       && added_copy="$(mktemp "${added_file%/*}/$added_name.tirion.XXXXXX" 2>/dev/null)"; then
     if cp -p "$added_file" "$added_copy" 2>/dev/null \
-        && { printf '\n%s\n%s\n' "$@" >> "$added_copy"; } 2>/dev/null \
+        && { { [ "$added_made" -eq 1 ] || printf '\n'; printf '%s\n%s\n' "$@"; } >> "$added_copy"; } 2>/dev/null \
         && mv -f "$added_copy" "$added_file" 2>/dev/null; then
       return 0
     fi

@@ -1110,6 +1110,12 @@ profile_file() {
 # user owns that no other name reaches as a hard link, which a rename would
 # part from it. A file someone made read-only is not forced, and nothing else
 # is removed while one would stop the cleanup.
+#
+# A startup file the install made goes with the lines: the root installer
+# writes them from the first line of a file it makes, and after a blank line
+# in one that was there (install.sh's add_to_profile). So a file that holds
+# the lines from its first line on and nothing else is removed, and a
+# person's own file, empty before the install, stays as an empty file.
 check_profile_source_removal() {
   removal_profile="$1"
   if profile_activation_state "$removal_profile"; then
@@ -1200,6 +1206,8 @@ remove_profile_source() {
     err_with_cause "$cleanup_unchanged"
   fi
   cleanup_removed=0
+  cleanup_first_line=""
+  IFS= read -r cleanup_first_line < "$cleanup_file" || true
   # Install writes one blank line directly before the activation block, so
   # one blank line is held back until the next line shows whether it belongs
   # to a block being removed; otherwise every install/uninstall cycle would
@@ -1242,7 +1250,11 @@ remove_profile_source() {
     printf '\n' >> "$cleanup_staged"
   fi
 
-  if [ "$cleanup_removed" -eq 1 ]; then
+  if [ "$cleanup_removed" -eq 1 ] && [ "$cleanup_first_line" = "$cleanup_header" ] && [ ! -s "$cleanup_staged" ]; then
+    rm -f "$cleanup_staged"
+    run_keeping_cause rm -f "$cleanup_file" || err_with_cause "$cleanup_unchanged"
+    info "Removed $cleanup_profile, which held only $ACTIVATION_WORDS"
+  elif [ "$cleanup_removed" -eq 1 ]; then
     if ! run_keeping_cause mv "$cleanup_staged" "$cleanup_file"; then
       rm -f "$cleanup_staged"
       err_with_cause "$cleanup_unchanged"
@@ -6068,10 +6080,9 @@ find_release_of_three_parts() {
   RELEASE_TAG="v$REQUESTED_VERSION.$release_build"
 }
 
-# From the checked manifest's listing $1 and array $2, select the exact
-# name $3 or, on a capable host, its alternative $4. An alternative can
-# only accompany a complete original. A missing name leaves the result
-# empty; conflicting or incomplete evidence refuses the download.
+# From the checked manifest's listing $1 and array $2, prefer the exact
+# XZ name $4 on a capable host, otherwise take the original $3. Either
+# can stand alone. Validate both entries when both are present.
 select_manifest_file() {
   manifest_row="$(json_flat_rows "$1" "$2" name size sha256 platform arch \
     | awk -F '\t' -v primary="s:$3" -v xz="s:$4" -v array="$2" \
@@ -6085,8 +6096,9 @@ select_manifest_file() {
         rows[$1] = substr($1, 3) " " substr($2, 3) " " substr($3, 3)
       }
       END {
-        if (bad || (xz in rows && !(primary in rows))) exit 1
-        if (primary in rows) print rows[(xz in rows) ? xz : primary]
+        if (bad) exit 1
+        if (xz in rows) print rows[xz]
+        else if (primary in rows) print rows[primary]
       }
     ')" || return 1
   read -r MANIFEST_FILE MANIFEST_SIZE MANIFEST_SHA256 <<EOF
@@ -6096,7 +6108,7 @@ EOF
 
 # Reads the release manifest in the file $1, held to the release RELEASE_TAG
 # names: its format, its release and tag, its commit, and this platform's
-# archive among those it names. Sets version, build_number, head_sha,
+# archive if offered. Sets version, build_number, head_sha,
 # RELEASE_ARCHIVE_SIZE and RELEASE_ARCHIVE_SHA256; fails, with why in
 # RELEASE_MANIFEST_PROBLEM, where any of it does not hold. A SHA-256 is told
 # by its length and its letters: no awk program here takes an interval such
@@ -6118,6 +6130,7 @@ read_release_manifest() {
   RELEASE_MANIFEST_PROBLEM="$RELEASE_MANIFEST names no commit"
   printf '%s' "$head_sha" | grep -Eq '^[0-9a-f]{40}$' || return 1
   RELEASE_MANIFEST_PROBLEM="$RELEASE_MANIFEST has invalid or conflicting entries for $ARCHIVE${XZ_ARCHIVE:+ or $XZ_ARCHIVE}"
+  [ -n "$(json_flat_value "$release_listing" /archives a)" ] || return 1
   select_manifest_file "$release_listing" /archives "$ARCHIVE" "${XZ_ARCHIVE:-}" || return 1
   ARCHIVE="${MANIFEST_FILE:-$ARCHIVE}"
   RELEASE_ARCHIVE_SIZE="$MANIFEST_SIZE"
@@ -6181,7 +6194,9 @@ select_release() {
       || release_signature_failed "$RELEASE_MANIFEST"
   fi
   read_release_manifest "$release_details/$RELEASE_MANIFEST" || download_failed "$RELEASE_MANIFEST_PROBLEM"
-  if [ -z "$RELEASE_ARCHIVE_SHA256" ] || [ -z "$RELEASE_ARCHIVE_SIZE" ]; then
+  # An app-only stage needs the signed release identity to check the
+  # Desktop manifest, even when there is no CLI download for this host.
+  if [ "$APP_ONLY" -eq 0 ] && { [ -z "$RELEASE_ARCHIVE_SHA256" ] || [ -z "$RELEASE_ARCHIVE_SIZE" ]; }; then
     FAILURE_KIND=platform
     build_incomplete "$RELEASE_MANIFEST names no $ARCHIVE"
   fi

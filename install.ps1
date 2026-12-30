@@ -6002,18 +6002,16 @@ function Read-TirionDogfoodPublicManifest {
         $manifest.release -isnot [string] -or $manifest.release -cne $Version -or
         $manifest.tag -isnot [string] -or $manifest.tag -cne "v$Version" -or
         $manifest.commit -isnot [string] -or $manifest.commit -cnotmatch '\A[0-9a-f]{40}\z' -or
-        $null -eq $manifest.archives) {
+        $manifest.archives -isnot [array]) {
         throw (New-TirionDogfoodDownloadFailure -Version $Version -Detail "$TirionDogfoodPublicManifest is not the manifest of Tirion $Version")
     }
     $xz = [IO.Path]::ChangeExtension($TirionDogfoodWindowsArchive, 'tar.xz')
+    $archive = $null
     foreach ($name in @($TirionDogfoodWindowsArchive, $xz)) {
         $entries = @($manifest.archives | Where-Object { $null -ne $_ -and $_.name -is [string] -and $_.name -ceq $name })
-        if ($name -ceq $xz -and ($AppOnly -or $entries.Count -eq 0 -or
-            -not (Test-TirionDogfoodXzSupport -Directory ([IO.Path]::GetDirectoryName($Path))))) { break }
-        if ($entries.Count -eq 0) {
-            throw (New-TirionDogfoodIncompleteFailure -Kind platform -Version $Version `
-                -Detail "$TirionDogfoodPublicManifest names no $name")
-        }
+        if ($entries.Count -eq 0) { continue }
+        if ($name -ceq $xz -and -not $AppOnly -and
+            -not (Test-TirionDogfoodXzSupport -Directory ([IO.Path]::GetDirectoryName($Path)))) { continue }
         $entry = $entries[0]
         if ($entries.Count -ne 1 -or $entry.sha256 -isnot [string] -or $entry.sha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
             -not (Test-TirionDogfoodWholeNumber $entry.size) -or [long]$entry.size -le 0) {
@@ -6026,7 +6024,13 @@ function Read-TirionDogfoodPublicManifest {
             throw (New-TirionDogfoodDownloadFailure -Version $Version `
                 -Detail "$TirionDogfoodPublicManifest names a different platform for $name")
         }
-        $archive = [pscustomobject]@{ Name = $name; Size = [long]$entry.size; Sha256 = [string]$entry.sha256 }
+        if (-not $AppOnly) {
+            $archive = [pscustomobject]@{ Name = $name; Size = [long]$entry.size; Sha256 = [string]$entry.sha256 }
+        }
+    }
+    if (-not $AppOnly -and $null -eq $archive) {
+        throw (New-TirionDogfoodIncompleteFailure -Kind platform -Version $Version `
+            -Detail "$TirionDogfoodPublicManifest names no $TirionDogfoodWindowsArchive")
     }
     return [pscustomobject]@{
         Commit = [string]$manifest.commit
